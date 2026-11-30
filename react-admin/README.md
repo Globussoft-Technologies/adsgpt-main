@@ -1,8 +1,6 @@
 # AdsGPT Admin
 
-Admin panel for AdsGPT. Shows generation activity, real USD cost, and
-per-user credit balances; also manages partner API keys and per-plan
-ad-account/campaign limits.
+The AdsGPT admin dashboard tracks generation activity, actual USD costs, and individual user credit balances while managing partner API keys and campaign or ad-account limits per plan.
 
 ## Setup
 
