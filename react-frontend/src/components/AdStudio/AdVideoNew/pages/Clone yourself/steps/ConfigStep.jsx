@@ -591,7 +591,7 @@ const ConfigStep = ({ customAvatarImages = [], onBack, onGenerate, recreateData 
   const enough = Boolean(selectedVideoDuration) && hasCreditConfig && availableCredits >= est;
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-3xl border border-black/10 bg-white sm:grid-cols-2 dark:border-[#3a3a3a] dark:bg-[#1c1c1c]">
+    <div className="grid h-[min(80svh,700px)] min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-3xl border border-black/10 bg-white sm:grid-cols-2 dark:border-[#3a3a3a] dark:bg-[#1c1c1c]">
       {/* Left: face-angle carousel */}
       <div className="relative h-full min-h-[350px] w-full bg-gray-100 dark:bg-[#1c1c1c]">
         <button
