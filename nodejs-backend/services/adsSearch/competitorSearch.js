@@ -286,6 +286,7 @@ function isValidMediaUrl(url) {
   // Only known PAS/NAS roots are valid local paths.
   if (trimmed.startsWith('/') &&
       !trimmed.startsWith('/pas-dev/') &&
+      !trimmed.startsWith('/pas-prod/') &&
       !trimmed.startsWith('/stream/') &&
       !trimmed.startsWith('/PowerAdspy/') &&
       !trimmed.startsWith('/PowerAdspy-Dev/')) {
@@ -371,6 +372,12 @@ function transformMediaUrl(url) {
   // Old Google paths (pasimages/) — images no longer exist on server
   if (url.startsWith('pasimages/')) {
     return null;
+  }
+
+  // Production paths keep their own root: MEDIA_URL may point at /pas-dev/stream/,
+  // where production files do not exist.
+  if (url.startsWith('/pas-prod/')) {
+    return new URL(url, mediaBase).href;
   }
 
   if (url.startsWith('/pas-dev/stream/')) {
@@ -1190,4 +1197,5 @@ exports.__test = {
   buildContentDiscoveryClauses,
   resolvePlatformsToSearch,
   buildSortClauses,
+  flattenAd,
 };

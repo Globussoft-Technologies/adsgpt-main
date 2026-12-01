@@ -446,9 +446,10 @@ async function getCompetitorAds(req, res) {
 
     const responsePayload = {
       brandId,
-      // EMPTY only when the FIRST page has nothing; later empty pages just mean
-      // "end of list" and must stay READY so the loaded grid isn't replaced.
-      status: (Number(page) === 1 && ads.length === 0) ? 'EMPTY' : 'READY',
+      // EMPTY only when the FIRST page has nothing AND no more pages exist (a page
+      // can lose all its ads to post-fetch filtering); later empty pages must stay
+      // READY so the loaded grid isn't replaced.
+      status: (Number(page) === 1 && ads.length === 0 && !hasMore) ? 'EMPTY' : 'READY',
       lastFetchedAt: brand.lastFetchedAt,
       page: Number(page),
       pageSize: Number(pageSize),
@@ -533,7 +534,7 @@ async function searchCompetitorAds(req, res) {
     return res.status(200).json({
       brandId: null,
       searchScope: 'global',
-      status: page === 1 && ads.length === 0 ? 'EMPTY' : 'READY',
+      status: page === 1 && ads.length === 0 && !hasMore ? 'EMPTY' : 'READY',
       page,
       pageSize,
       totalCount: total,
