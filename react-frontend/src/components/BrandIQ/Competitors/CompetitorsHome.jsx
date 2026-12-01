@@ -39,6 +39,10 @@ import {
 } from '@/components/ui/select';
 
 const PAGE_SIZE = 10;
+// Start loading the next page before the user reaches the bottom.
+const PREFETCH_MARGIN = '800px 0px';
+// Stop auto-loading after this many consecutive pages without a usable ad.
+const MAX_EMPTY_PAGES = 5;
 
 const sortOptions = [
   { value: 'newest', label: 'Newest' },
@@ -175,6 +179,9 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
   const [hasMore, setHasMore] = useState(true);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
+  const [emptyPageStreak, setEmptyPageStreak] = useState(0);
+  const autoLoadPaused = loadMoreFailed || emptyPageStreak >= MAX_EMPTY_PAGES;
   const [refreshing, setRefreshing] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [selectedAd, setSelectedAd] = useState(null);
@@ -185,10 +192,9 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
 
   // Infinite scroll refs
   const gridContainerRef = useRef(null);
-  const loadingMoreRef = useRef(loadingMore);
-  const hasMoreRef = useRef(hasMore);
-  const loadingRef = useRef(loading);
-  const adsLengthRef = useRef(ads.length);
+  const sentinelRef = useRef(null);
+  // Set synchronously so the observer can never start a page during a fetch.
+  const fetchInFlightRef = useRef(false);
 
   // Request deduplication: ignore stale responses
   const latestRequestRef = useRef(0);
@@ -235,10 +241,15 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
       if (!userData?.user_id || (!hasIndependentSearch && !selectedBrand?.id)) return;
 
       if (isAppend) {
+        setLoadMoreFailed(false);
         setLoadingMore(true);
       } else if (!isPolling) {
+        setLoadMoreFailed(false);
+        setEmptyPageStreak(0);
+        setLoadingMore(false);
         setLoading(true);
       }
+      if (!isPolling) fetchInFlightRef.current = true;
 
       // Increment request ID for deduplication
       const requestId = ++latestRequestRef.current;
@@ -279,6 +290,9 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
         if (requestId !== latestRequestRef.current) return;
 
         setStatus(data.status);
+        setEmptyPageStreak((streak) =>
+          data.status === 'PENDING' || data.ads?.length > 0 ? 0 : streak + 1
+        );
         setAds((prev) => {
           const newAds = isAppend ? [...prev, ...(data.ads || [])] : [...(data.ads || [])];
           // Backend now drives pagination — prefer its explicit hasMore flag.
@@ -298,17 +312,21 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
         // console.error('fetchAds error');
         // Ignore stale responses for errors too
         if (requestId !== latestRequestRef.current) return;
-        if (!isPolling) {
+        if (isAppend) {
+          // Keep the ads already on screen and offer a retry.
+          setLoadMoreFailed(true);
+          toast.error('Failed to load more ads');
+        } else if (!isPolling) {
           setStatus('FAILED');
           toast.error('Failed to fetch competitor ads');
         }
       } finally {
-        if (isAppend) {
-          setLoadingMore(false);
-        } else if (!isPolling && requestId === latestRequestRef.current) {
-          // Only the latest request may clear the loading flag — prevents a
-          // stale/superseded response from uncovering the empty state mid-fetch.
-          setLoading(false);
+        // Only the latest request may clear the loading flags — prevents a
+        // stale/superseded response from uncovering the empty state mid-fetch.
+        if (requestId === latestRequestRef.current) {
+          fetchInFlightRef.current = false;
+          if (isAppend) setLoadingMore(false);
+          else if (!isPolling) setLoading(false);
         }
       }
     },
@@ -345,7 +363,6 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
     setTotalCount(0);
     setFiltersAvailable({ platforms: [], categories: [] });
     setHasMore(true);
-    setLoadingMore(false);
     setLoading(true);
     fetchAdsRef.current(false, false, 1);
   }, [
@@ -391,51 +408,39 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
     };
   }, [status, fetchAds]);
 
-  // Keep infinite-scroll refs in sync with state (avoid stale closures)
+  // Infinite scroll. IntersectionObserver only fires when visibility CHANGES, so
+  // one long-lived observer stalls while the sentinel stays on screen (too few
+  // ads to scroll). Re-observing after every page re-checks visibility, so pages
+  // keep loading until the grid overflows or there are none left.
   useEffect(() => {
-    loadingMoreRef.current = loadingMore;
-  }, [loadingMore]);
-  useEffect(() => {
-    hasMoreRef.current = hasMore;
-  }, [hasMore]);
-  useEffect(() => {
-    loadingRef.current = loading;
-  }, [loading]);
-  useEffect(() => {
-    adsLengthRef.current = ads.length;
-  }, [ads.length]);
-
-  // Infinite scroll — React-managed sentinel + viewport observer (avoids DOM reconciliation issues)
-  const observerRef = useRef(null);
-  const sentinelRef = useCallback((node) => {
-    if (observerRef.current) {
-      observerRef.current.disconnect();
-      observerRef.current = null;
-    }
-    if (!node) return;
+    const sentinel = sentinelRef.current;
+    const canLoadMore =
+      (status === 'READY' || status === 'EMPTY') &&
+      hasMore &&
+      !loading &&
+      !loadingMore &&
+      !autoLoadPaused;
+    if (!sentinel || !canLoadMore) return;
 
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          entries[0].isIntersecting &&
-          !loadingMoreRef.current &&
-          hasMoreRef.current &&
-          !loadingRef.current &&
-          adsLengthRef.current > 0
-        ) {
-          fetchAdsRef.current(false, true);
-        }
+      ([entry]) => {
+        if (!entry.isIntersecting || fetchInFlightRef.current) return;
+        observer.disconnect();
+        fetchAdsRef.current(false, true);
       },
-      {
-        root: null,
-        rootMargin: '400px 0px',
-        threshold: 0,
-      }
+      // The grid is the scroll container; rootMargin has no effect on the
+      // viewport root because the grid clips the sentinel.
+      { root: gridContainerRef.current, rootMargin: PREFETCH_MARGIN, threshold: 0 }
     );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [status, hasMore, loading, loadingMore, autoLoadPaused, page]);
 
-    observer.observe(node);
-    observerRef.current = observer;
-  }, []);
+  const handleLoadMore = () => {
+    if (fetchInFlightRef.current) return;
+    setEmptyPageStreak(0);
+    fetchAdsRef.current(false, true);
+  };
 
   // Handle refresh.
   // Backend decides: if discovery already succeeded it returns READY (no Gemini
@@ -789,6 +794,10 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
 
             {/* Empty state (inline, platform-aware — filter bar stays visible) */}
             {!loading &&
+              !loadingMore &&
+              !loadMoreFailed &&
+              ads.length === 0 &&
+              (!hasMore || autoLoadPaused) &&
               status !== 'FAILED' &&
               (status === 'EMPTY' || (status === 'READY' && ads.length === 0)) && (
                 <div className="flex h-[50vh] flex-col items-center justify-center">
@@ -820,6 +829,29 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
                       Refresh
                     </button>
                   </div>
+                </div>
+              )}
+
+            {/* Auto-loading stopped — let the user continue */}
+            {autoLoadPaused &&
+              hasMore &&
+              !loading &&
+              !loadingMore &&
+              (status === 'READY' || status === 'EMPTY') && (
+                <div className="flex flex-col items-center gap-3 py-6">
+                  {loadMoreFailed && (
+                    <p role="alert" className="text-sm text-gray-500 dark:text-white/50">
+                      We couldn't load more ads.
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    className={`flex items-center gap-2 rounded-full ${ADSGPT_GRADIENT} px-6 py-2.5 text-sm font-medium text-white transition-all ${ADSGPT_GRADIENT_HOVER}`}
+                  >
+                    <RefreshCcw className="h-4 w-4" />
+                    {loadMoreFailed ? 'Retry' : 'Load more'}
+                  </button>
                 </div>
               )}
 
