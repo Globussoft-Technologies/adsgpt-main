@@ -52,6 +52,8 @@ const getCompetitorAdsQuery = Joi.object({
   sort: Joi.string().valid('newest', 'oldest').default('newest'),
   search: Joi.string().trim().max(120).allow('').optional(),
   searchType: Joi.string().valid('competitor', 'keyword').default('competitor'),
+  // Ad Library asks for unique image ads only (no video ads).
+  imageOnly: Joi.boolean().default(false),
 });
 
 const searchCompetitorAdsQuery = getCompetitorAdsQuery.keys({

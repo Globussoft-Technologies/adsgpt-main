@@ -44,6 +44,30 @@ const PREFETCH_MARGIN = '800px 0px';
 // Stop auto-loading after this many consecutive pages without a usable ad.
 const MAX_EMPTY_PAGES = 5;
 
+// Same advertiser + headline + description = the same ad as far as the user can tell.
+const adSignature = (ad) => {
+  const title = String(ad.adTitle || '').trim().toLowerCase();
+  const description = String(ad.adDescription || '').trim().toLowerCase();
+  if (!title && !description) return '';
+  return [ad.platform, String(ad.advertiserName || '').trim().toLowerCase(), title, description].join('|');
+};
+
+// Append a page without repeating ads already on screen (Ad Library only).
+const appendUniqueAds = (current, incoming) => {
+  const seenIds = new Set(current.map((ad) => `${ad.platform}:${ad.adId}`));
+  const seenSignatures = new Set(current.map(adSignature).filter(Boolean));
+  const fresh = [];
+  for (const ad of incoming) {
+    const id = `${ad.platform}:${ad.adId}`;
+    const signature = adSignature(ad);
+    if (seenIds.has(id) || (signature && seenSignatures.has(signature))) continue;
+    seenIds.add(id);
+    if (signature) seenSignatures.add(signature);
+    fresh.push(ad);
+  }
+  return [...current, ...fresh];
+};
+
 const sortOptions = [
   { value: 'newest', label: 'Newest' },
   { value: 'oldest', label: 'Oldest' },
@@ -276,6 +300,7 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
               ? new Date(dateToParam + 'T23:59:59').toISOString()
               : new Date().toISOString(),
           }),
+          ...(isAdStudioLibrary && { imageOnly: true }),
           ...(isAdStudioLibrary && adLibraryFilters?.searchQuery?.trim() && {
             search: adLibraryFilters.searchQuery.trim(),
             searchType: adLibraryFilters.searchType || 'competitor',
@@ -294,7 +319,12 @@ const CompetitorsHome = ({ surface = 'brandIq' }) => {
           data.status === 'PENDING' || data.ads?.length > 0 ? 0 : streak + 1
         );
         setAds((prev) => {
-          const newAds = isAppend ? [...prev, ...(data.ads || [])] : [...(data.ads || [])];
+          const incoming = data.ads || [];
+          const newAds = isAppend
+            ? isAdStudioLibrary
+              ? appendUniqueAds(prev, incoming)
+              : [...prev, ...incoming]
+            : [...incoming];
           // Backend now drives pagination — prefer its explicit hasMore flag.
           setHasMore(
             typeof data.hasMore === 'boolean'

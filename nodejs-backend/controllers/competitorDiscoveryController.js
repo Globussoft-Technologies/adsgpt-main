@@ -212,6 +212,7 @@ async function fetchAdsFromPas(keywords, competitors = [], authHeader = null, op
     searchType = 'competitor',
     brandCategory = '',
     brandName = '',
+    imageOnly = false,
   } = opts;
 
   const keywordTerms = keywords.map(k => k.term);
@@ -267,6 +268,7 @@ async function fetchAdsFromPas(keywords, competitors = [], authHeader = null, op
         }),
         ...(normalizedBrandCategory && { brandCategory: normalizedBrandCategory }),
         ...(normalizedBrandName && { brandName: normalizedBrandName }),
+        ...(imageOnly && { imageOnly: true }),
       },
     );
 
@@ -331,6 +333,7 @@ async function getCompetitorAds(req, res) {
       sort = 'newest',
       search = '',
       searchType = 'competitor',
+      imageOnly = false,
     } = req.query;
 
     // Category filters arrive as a comma-joined list ("12,34") or, defensively,
@@ -441,6 +444,7 @@ async function getCompetitorAds(req, res) {
         searchType,
         brandCategory,
         brandName,
+        imageOnly,
       }
     );
 
@@ -481,6 +485,7 @@ async function searchCompetitorAds(req, res) {
       sort = 'newest',
       search,
       searchType = 'competitor',
+      imageOnly = false,
     } = req.query;
 
     if (!req.user?.user_id) {
@@ -528,6 +533,7 @@ async function searchCompetitorAds(req, res) {
         sortOrder: sort === 'oldest' ? 'asc' : 'desc',
         search: normalizedSearch,
         searchType,
+        imageOnly,
       }
     );
 

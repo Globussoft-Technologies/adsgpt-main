@@ -711,6 +711,15 @@ function buildContentDiscoveryClauses(
   return clauses;
 }
 
+// Identity of an ad as the user sees it: advertiser + headline + description.
+// Returns '' when there is nothing to compare, so such ads are never merged.
+function buildAdSignature(ad) {
+  const parts = [ad.postOwner, ad.adTitle, ad.adDescription]
+    .map((value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' '));
+  if (!parts[1] && !parts[2]) return '';
+  return [ad.platform, ...parts].join('|');
+}
+
 function resolvePlatformsToSearch(platform) {
   const requestedPlatforms = Array.isArray(platform)
     ? platform
@@ -1057,6 +1066,14 @@ async function searchSinglePlatform(keywords = [], competitors = [], config, pla
       }
     };
 
+    // Image-only feed (Ad Library): keep video ads out at the ES level so
+    // pagination and totals only count image ads.
+    if (filters.imageOnly && config.adType) {
+      query.bool.must_not = [
+        { terms: { [`${config.adType}.keyword`]: ['VIDEO', 'Video', 'video'] } },
+      ];
+    }
+
     // ── Sort ──────────────────────────────────────────────────────────────
     // When competitors are present, relevance is critical — sort by score first
     // so competitor-matched ads (boost 5) rank above keyword-only ads (boost 2).
@@ -1143,6 +1160,7 @@ async function searchSinglePlatform(keywords = [], competitors = [], config, pla
 
     // Flatten + dedupe
     const seen = new Set();
+    const seenSignatures = new Set();
     const results = [];
     // Pre-normalize competitor names once for an O(1) exact-match gate below.
     const competitorNormSet = new Set(competitorNames.map(normalizeName));
@@ -1150,6 +1168,17 @@ async function searchSinglePlatform(keywords = [], competitors = [], config, pla
       const flatAd = flattenAd(hit._source, platform, config, hit._id);
       if (flatAd && flatAd.adId && !seen.has(flatAd.adId)) {
         seen.add(flatAd.adId);
+
+        if (filters.imageOnly) {
+          // Safety net for records whose type is missing or oddly cased.
+          if (String(flatAd.adType || '').toUpperCase() === 'VIDEO') continue;
+          // The same creative is often stored as several records; show it once.
+          const signature = buildAdSignature(flatAd);
+          if (signature) {
+            if (seenSignatures.has(signature)) continue;
+            seenSignatures.add(signature);
+          }
+        }
         flatAd.esScore = hit._score;
 
         // Strict gate: drop ads whose advertiser isn't EXACTLY a competitor
@@ -1198,4 +1227,5 @@ exports.__test = {
   resolvePlatformsToSearch,
   buildSortClauses,
   flattenAd,
+  buildAdSignature,
 };
