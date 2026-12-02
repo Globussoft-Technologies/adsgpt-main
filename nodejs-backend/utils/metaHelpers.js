@@ -235,7 +235,8 @@ function getAutopilotInsightsFields() {
     "frequency",
 
     // The expensive three. `actions` and `cost_per_action_type` drive
-    // purchases / installs / cpa / cpi; `purchase_roas` drives roas.
+    // purchases / installs / registrations / cpa / cpi /
+    // cost_per_registration; `purchase_roas` drives roas.
     "actions",
     "cost_per_action_type",
     "purchase_roas",

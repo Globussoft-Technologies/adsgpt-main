@@ -41,6 +41,14 @@ const NUMERIC_FIELDS = [
   "roas",
   "frequency",
   "purchases",
+  // Meta CompleteRegistration — for Registration-goal campaigns, where
+  // `cpa` (per purchase) is always 0.
+  "registrations",
+  "cost_per_registration",
+  // Custom pixel events (Meta `offsite_conversion.fb_pixel_custom`) — for
+  // campaigns optimising on an advertiser-defined event, e.g. AppInstallation.
+  "custom_events",
+  "cost_per_custom_event",
   "installs",
   "clicks",
   "impressions",

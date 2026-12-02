@@ -950,6 +950,40 @@ const MetricsGrid = ({ snapshot, currency }) => {
       label: 'Purchases',
       value: formatNumber(snapshot.purchases),
     },
+    // Only on entities that actually registered — a purchase or install
+    // campaign would otherwise show two zero tiles on every row.
+    {
+      key: 'registrations',
+      label: 'Registrations',
+      value:
+        Number(snapshot.registrations) > 0
+          ? formatNumber(snapshot.registrations)
+          : null,
+    },
+    {
+      key: 'cost_per_registration',
+      label: 'Cost / Reg',
+      value:
+        Number(snapshot.registrations) > 0
+          ? formatCurrency(snapshot.cost_per_registration, currency)
+          : null,
+    },
+    {
+      key: 'custom_events',
+      label: 'Custom events',
+      value:
+        Number(snapshot.custom_events) > 0
+          ? formatNumber(snapshot.custom_events)
+          : null,
+    },
+    {
+      key: 'cost_per_custom_event',
+      label: 'Cost / Custom',
+      value:
+        Number(snapshot.custom_events) > 0
+          ? formatCurrency(snapshot.cost_per_custom_event, currency)
+          : null,
+    },
     {
       key: 'clicks',
       label: 'Clicks',

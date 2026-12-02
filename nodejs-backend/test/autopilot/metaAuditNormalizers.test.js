@@ -22,6 +22,9 @@ const {
   getActionValue,
   getRoas,
   getPurchaseCount,
+  getRegistrationCount,
+  getCostPerAction,
+  getCustomEventCount,
   resolveInsightTimeOptions,
 } = _internals;
 
@@ -196,6 +199,102 @@ function makeNormalisers({
     test('purchases is 0 when neither key is present', () => {
       assert.equal(getPurchaseCount(actions({ link_click: 5 })), 0);
       assert.equal(getPurchaseCount(null), 0);
+    });
+  });
+
+  // Registration-goal campaigns: `cpa` is per PURCHASE, so it read 0 there
+  // and a `cpa > x` rule could never fire. These two fields are what such a
+  // campaign's rules use instead.
+  await group('registrations / cost_per_registration', () => {
+    test('reads each registration action type on its own', () => {
+      for (const t of [
+        'complete_registration',
+        'omni_complete_registration',
+        'offsite_conversion.fb_pixel_complete_registration',
+        'app_custom_event.fb_mobile_complete_registration',
+      ]) {
+        assert.equal(getRegistrationCount(actions({ [t]: 7 })), 7, t);
+      }
+    });
+    test('takes the max across overlapping types, never the sum', () => {
+      assert.equal(
+        getRegistrationCount(
+          actions({
+            complete_registration: 20,
+            omni_complete_registration: 20,
+            'offsite_conversion.fb_pixel_complete_registration': 18,
+          }),
+        ),
+        20,
+      );
+    });
+    test('0 when nothing registered, and never throws', () => {
+      assert.equal(getRegistrationCount(actions({ purchase: 3 })), 0);
+      assert.equal(getRegistrationCount(null), 0);
+      assert.equal(getCostPerAction(500, 0), 0);
+    });
+
+    const regRow = {
+      campaign_id: 'camp_1',
+      adset_id: 'as_1',
+      ad_id: 'ad_1',
+      spend: '1000',
+      clicks: '40',
+      impressions: '8000',
+      actions: actions({ complete_registration: 8, omni_complete_registration: 8 }),
+    };
+    test('emitted at campaign, adset and ad level', () => {
+      const { normalizeCampaign, normalizeAdset, normalizeAd } = makeNormalisers();
+      for (const [name, fn] of [
+        ['campaign', normalizeCampaign],
+        ['adset', normalizeAdset],
+        ['ad', normalizeAd],
+      ]) {
+        const row = fn(regRow);
+        assert.equal(row.registrations, 8, `${name} registrations`);
+        assert.equal(row.cost_per_registration, 125, `${name} cost_per_registration`);
+        // The bug being fixed: purchase-based CPA is 0 on this campaign.
+        assert.equal(row.cpa, 0, `${name} cpa`);
+      }
+    });
+  });
+
+  // A Leads campaign optimising on a custom pixel event ("AppInstallation").
+  // Ads Manager shows "Custom pixel events defined by the advertiser" — Meta's
+  // `offsite_conversion.fb_pixel_custom`. Neither cpa nor cpi sees it.
+  await group('custom_events / cost_per_custom_event', () => {
+    test('reads offsite_conversion.fb_pixel_custom', () => {
+      assert.equal(
+        getCustomEventCount(actions({ 'offsite_conversion.fb_pixel_custom': 3 })),
+        3,
+      );
+      assert.equal(getCustomEventCount(actions({ purchase: 3 })), 0);
+      assert.equal(getCustomEventCount(null), 0);
+    });
+
+    test('emitted at every level; matches the Ads Manager screenshot', () => {
+      // Live case: 1 custom event, ₹114.36 spent → ₹114.36 per event.
+      const row = {
+        campaign_id: 'camp_1',
+        adset_id: 'as_1',
+        ad_id: 'ad_1',
+        spend: '114.36',
+        clicks: '10',
+        impressions: '2000',
+        actions: actions({ 'offsite_conversion.fb_pixel_custom': 1 }),
+      };
+      const { normalizeCampaign, normalizeAdset, normalizeAd } = makeNormalisers();
+      for (const [name, fn] of [
+        ['campaign', normalizeCampaign],
+        ['adset', normalizeAdset],
+        ['ad', normalizeAd],
+      ]) {
+        const out = fn(row);
+        assert.equal(out.custom_events, 1, `${name} custom_events`);
+        assert.equal(out.cost_per_custom_event, 114.36, `${name} cost`);
+        assert.equal(out.cpa, 0, `${name} cpa`);
+        assert.equal(out.cpi, 0, `${name} cpi`);
+      }
     });
   });
 

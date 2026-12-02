@@ -257,6 +257,52 @@ const getPurchaseCount = (actions) =>
     getActionValue(actions, "omni_purchase"),
   );
 
+/**
+ * Registration count (Meta's CompleteRegistration event), deduped across the
+ * names Meta reports it under.
+ *
+ * `cpa` is cost per PURCHASE, so on a campaign optimised for registrations it
+ * is always 0 and a `cpa > x` rule can never fire. These are the action types
+ * a registration shows up as:
+ *   - complete_registration                          aggregate
+ *   - omni_complete_registration                     omnichannel aggregate
+ *   - offsite_conversion.fb_pixel_complete_registration   website pixel only
+ *   - app_custom_event.fb_mobile_complete_registration    app SDK only
+ * They overlap (the pixel and app counts are subsets of the aggregates), so,
+ * as with purchases, `max` is the dedupe. Summing would double-count.
+ */
+const REGISTRATION_ACTION_TYPES = [
+  "complete_registration",
+  "omni_complete_registration",
+  "offsite_conversion.fb_pixel_complete_registration",
+  "app_custom_event.fb_mobile_complete_registration",
+];
+const getRegistrationCount = (actions) =>
+  Math.max(
+    ...REGISTRATION_ACTION_TYPES.map((t) => getActionValue(actions, t)),
+  );
+
+/**
+ * Spend per action (registration, custom event). 0 (not Infinity) when the
+ * count is 0, the same convention as `cpa`; zeroFilledMetrics makes a `<`
+ * rule on the result name a guard on the count.
+ */
+const getCostPerAction = (spend, count) => (count > 0 ? spend / count : 0);
+
+/**
+ * Custom pixel events (fbq('trackCustom', 'AppInstallation') and the like) —
+ * what Ads Manager labels "Custom pixel events defined by the advertiser".
+ *
+ * Meta's insights report EVERY custom pixel event under this one action type;
+ * the event name is not broken out. An ad set optimising for one custom event
+ * normally only fires that one, so in practice this is "cost per <that
+ * event>". An advertiser firing several custom events from the same pixel
+ * gets their sum — the way to separate them is a Custom Conversion in Events
+ * Manager, which Meta reports as `offsite_conversion.custom.<id>`.
+ */
+const getCustomEventCount = (actions) =>
+  getActionValue(actions, "offsite_conversion.fb_pixel_custom");
+
 // ---------------------------------------------------------------------------
 // Normalisers (pure — ported verbatim from metaAdLauncher.runAudit)
 // ---------------------------------------------------------------------------
@@ -349,6 +395,10 @@ function buildNormalisers({
     const cpc = parseFloat(i.cpc || 0);
     const cpm = parseFloat(i.cpm || 0);
     const cpa = purchases > 0 ? spend / purchases : 0;
+    const registrations = getRegistrationCount(i.actions);
+    const cost_per_registration = getCostPerAction(spend, registrations);
+    const custom_events = getCustomEventCount(i.actions);
+    const cost_per_custom_event = getCostPerAction(spend, custom_events);
     const conversions = purchases;
     const engagement_rate =
       impressions > 0
@@ -396,6 +446,10 @@ function buildNormalisers({
       cpi,
       conversions,
       purchases,
+      registrations,
+      cost_per_registration,
+      custom_events,
+      cost_per_custom_event,
       add_to_cart: addToCart,
       conversion_rate: clicks > 0 ? (purchases / clicks) * 100 : 0,
       engagement_rate,
@@ -432,6 +486,10 @@ function buildNormalisers({
     const purchases = getPurchaseCount(i.actions);
     const installs = getInstallCount(i.actions);
     const cpa = purchases > 0 ? spend / purchases : 0;
+    const registrations = getRegistrationCount(i.actions);
+    const cost_per_registration = getCostPerAction(spend, registrations);
+    const custom_events = getCustomEventCount(i.actions);
+    const cost_per_custom_event = getCostPerAction(spend, custom_events);
     const cpi = getCpi(i.cost_per_action_type);
     const frequency = parseFloat(i.frequency || 0);
 
@@ -482,6 +540,10 @@ function buildNormalisers({
       conversion_rate: clicks > 0 ? (purchases / clicks) * 100 : 0,
       engagement_rate,
       cpa,
+      registrations,
+      cost_per_registration,
+      custom_events,
+      cost_per_custom_event,
       installs,
       cpi,
       frequency,
@@ -540,6 +602,10 @@ function buildNormalisers({
     // levels: a `cpa > x` rule must not fire on an ad that has no purchases
     // at all — that is what the `purchases == 0` rules are for.
     const cpa = purchases > 0 ? spend / purchases : 0;
+    const registrations = getRegistrationCount(i.actions);
+    const cost_per_registration = getCostPerAction(spend, registrations);
+    const custom_events = getCustomEventCount(i.actions);
+    const cost_per_custom_event = getCostPerAction(spend, custom_events);
     const conversions = purchases;
 
     const ad = adMap.get(i.ad_id);
@@ -607,6 +673,10 @@ function buildNormalisers({
       cpa,
       conversions,
       purchases,
+      registrations,
+      cost_per_registration,
+      custom_events,
+      cost_per_custom_event,
       add_to_cart: addToCart,
       conversion_rate: clicks > 0 ? (purchases / clicks) * 100 : 0,
       ad_spend_share,
@@ -1120,6 +1190,9 @@ module.exports = {
     getActionValue,
     getRoas,
     getPurchaseCount,
+    getRegistrationCount,
+    getCostPerAction,
+    getCustomEventCount,
     buildNormalisers,
     resolveInsightTimeOptions,
   },

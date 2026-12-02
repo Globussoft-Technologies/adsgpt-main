@@ -48,11 +48,16 @@ const MODELS = {
   // surfaced as blank chat replies; `gemini-flash-latest` handles it correctly.
   CHAT: "gemini-3.1-flash-lite",
   // Long-context reasoning over a whole ad account (Autopilot LLM audit).
-  REASONING: "gemini-2.5-pro",
+  // gemini-2.5-pro was retired for our key (404). Strongest model the key may
+  // call at flash-tier cost; the -pro models are denied (403) and pricier.
+  REASONING: "gemini-3.5-flash",
   // Default for schema-constrained one-shot JSON calls.
-  FAST: "gemini-2.5-flash",
+  // gemini-2.5-flash was retired for our key (404 "no longer available to new
+  // users"), which broke /generate-ad-copy; gemini-3.5-flash-lite verified OK.
+  FAST: "gemini-3.5-flash-lite",
   // High-volume, low-stakes extraction (website scrape enrichment).
-  LITE: "gemini-2.0-flash-lite",
+  // gemini-2.0-flash-lite is denied for our key (403 model_denied).
+  LITE: "gemini-3.1-flash-lite",
 };
 
 /**

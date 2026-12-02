@@ -41,6 +41,8 @@
 const DENOMINATOR_BY_METRIC = Object.freeze({
   cpi: "installs",
   cpa: "purchases",
+  cost_per_registration: "registrations",
+  cost_per_custom_event: "custom_events",
   roas: "purchases",
   cpc: "clicks",
   cpm: "impressions",
