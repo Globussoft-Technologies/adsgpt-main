@@ -25,6 +25,11 @@ export default function BrandSearch({
   // empty without the user touching it, e.g. a sibling step's unmount reset
   // landing after this instance's mount-time seed.
   refillFromHeader = false,
+  // Default on: mirror the top-right Ad Studio brand. Ad Factory's Brand Info
+  // form turns it off once the campaign has its own brand (e.g. read from the
+  // URL entered at New Campaign), so the Studio brand can never replace it
+  // (issue #1707). The user can still pick a different brand by hand.
+  syncWithHeader = true,
 }) {
 
   const { myBrands: brands, selectedCompetitorBrand } = useSelector((state) => state.brandIQTabs);
@@ -59,14 +64,14 @@ export default function BrandSearch({
   // Every instance of this control (including AI Ads and Avatar Ads) reflects
   // the top-right Ad Studio brand immediately, without invoking any analysis.
   useEffect(() => {
-    if (!headerBrand?.id) return;
+    if (!syncWithHeader || !headerBrand?.id) return;
     userTouchedRef.current = false;
     seedFromHeader();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, headerBrand?.id]);
 
   useEffect(() => {
-    if (!refillFromHeader || !headerBrand?.id || userTouchedRef.current) return;
+    if (!syncWithHeader || !refillFromHeader || !headerBrand?.id || userTouchedRef.current) return;
     if (selectedBrand?.id || brand_name) return;
     seedFromHeader();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,32 +1,8 @@
 const Joi = require("joi");
 
-const brandInfoSchema = Joi.object({
-  brandId: Joi.string().allow('').optional(),
-  brandName: Joi.string().required(),
-  brandDescription: Joi.string().required(),
-  brandLogo: Joi.array().items(Joi.string()),
-  brandImages: Joi.array().items(Joi.string()),
-  brandVoice: Joi.array().items(Joi.string().required()).min(1).required(),
-  category: Joi.string().allow('').optional(),
-  brandGuidelines: Joi.object({
-    toneOfVoice: Joi.string().allow('').optional(),
-    dos: Joi.array().items(Joi.string().allow('')).optional(),
-    donts: Joi.array().items(Joi.string().allow('')).optional(),
-    colorPalette: Joi.array()
-      .items(Joi.string().required())
-      .min(1)
-      .required(),
-  }).optional(),
-});
-
-const objectivesSchema = Joi.object({
-  primaryObjective: Joi.string().required(),
-  promotionalInfo: Joi.array().items(Joi.string().allow('')).optional(),
-  coreIdea: Joi.string().allow('').optional(),
-  callToAction: Joi.array().items(Joi.string().optional()),
-  additionalGuidelines: Joi.string().allow('').optional(),
-  targetAudience: Joi.array().items(Joi.string().required()).min(1).required(),
-});
+// brandInfo and objectives are intentionally NOT validated here: they carry
+// the Python autofill response, whose fields change over time. They are
+// shaped by utils/adFactoryNodeMapper.js instead (issue #1707).
 
 const assetsSchema = Joi.object({
   keyVisuals: Joi.object({
@@ -85,8 +61,6 @@ const creativesSchema = Joi.object({
 
 
 exports.adFactoryValidators = {
-  brandInfo: brandInfoSchema,
-  objectives: objectivesSchema,
   assets: assetsSchema,
   distribution: distributionSchema,
   services: servicesSchema,

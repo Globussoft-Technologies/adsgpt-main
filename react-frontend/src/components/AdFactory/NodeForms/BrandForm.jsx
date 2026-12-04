@@ -306,6 +306,46 @@ export default function BrandForm({ onComplete }) {
     }
   };
 
+  // ── The campaign's own brand wins over the Studio dropdown (issue #1707) ──
+  // `brand_name` / `selectedBrand` in adFactoryNew are shared with Ad Studio and
+  // get seeded from the top-right brand (e.g. Xiaomi). A campaign whose brand
+  // was read from its URL at New Campaign already has a brandName saved, and
+  // that must be what this form shows.
+  //
+  // Decided once per campaign: typing a new name updates brandInfo.brandName
+  // too (updateBrandName), and that must not flip the form back to the Studio
+  // brand when the field is cleared.
+  const savedBrandName = brandInfo?.brandName?.trim() || '';
+  const [ownBrandCampaignId, setOwnBrandCampaignId] = useState(() =>
+    savedBrandName ? campaignId : null
+  );
+  const campaignOwnsBrand = Boolean(campaignId) && ownBrandCampaignId === campaignId;
+  useEffect(() => {
+    if (savedBrandName && ownBrandCampaignId !== campaignId) setOwnBrandCampaignId(campaignId);
+  }, [savedBrandName, campaignId, ownBrandCampaignId]);
+
+  // Point the shared dropdown fields at the campaign's brand, once per
+  // campaign, so the brand picker shows it too. Until this lands, the form's
+  // initial values read brandInfo directly (see `awaitingBrandSync`), so the
+  // Studio brand is never shown even for one render. A pick the user makes in
+  // the picker afterwards still applies, as before.
+  const [brandSyncedFor, setBrandSyncedFor] = useState(null);
+  const awaitingBrandSync = campaignOwnsBrand && brandSyncedFor !== campaignId;
+  useEffect(() => {
+    if (!awaitingBrandSync) return;
+    dispatch(
+      setFields({
+        selectedBrand: {},
+        brand_name: brandInfo?.brandName || '',
+        brand_description: brandInfo?.brandDescription || '',
+        brand_logo: brandInfo?.brandLogo?.[0] || '',
+      })
+    );
+    setBrandSyncedFor(campaignId);
+    // brandInfo is read once, at sync time, on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingBrandSync, campaignId, dispatch]);
+
   // Effect to update logos when brand is selected
   useEffect(() => {
     if (selectedBrand?.logoUrls && selectedBrand?.logoUrls?.length > 0) {
@@ -316,11 +356,15 @@ export default function BrandForm({ onComplete }) {
   }, [selectedBrand, brand_description, brand_name]);
 
   const initialValues = {
-    brandId: selectedBrand?.id || '',
-    brandName: brand_name || brandInfo?.brandName || '',
-    brandDescription: brand_description || brandInfo?.brandDescription || '',
+    brandId: awaitingBrandSync ? '' : selectedBrand?.id || '',
+    brandName: awaitingBrandSync
+      ? brandInfo?.brandName || ''
+      : brand_name || brandInfo?.brandName || '',
+    brandDescription: awaitingBrandSync
+      ? brandInfo?.brandDescription || ''
+      : brand_description || brandInfo?.brandDescription || '',
     brandLogo:
-      selectedBrand?.logoUrls?.length > 0
+      !awaitingBrandSync && selectedBrand?.logoUrls?.length > 0
         ? [...selectedBrand.logoUrls]
         : brandInfo?.brandLogo || [],
     brandVoice: brandInfo?.brandVoice || [],
@@ -637,7 +681,7 @@ export default function BrandForm({ onComplete }) {
                   </div>
                   <div className="flex w-full items-center justify-between gap-1">
                     <div className="w-full">
-                      <BrandSelect surfaceVariant="neutral-form" />
+                      <BrandSelect surfaceVariant="neutral-form" syncWithHeader={!campaignOwnsBrand} />
                     </div>
                   </div>
                   <span className="mt-1 text-xs text-red-400 2xl:text-sm">

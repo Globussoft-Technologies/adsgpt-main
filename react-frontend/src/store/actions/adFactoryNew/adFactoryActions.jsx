@@ -83,6 +83,50 @@ export const downloadaszip = createAsyncThunk(
     }
   }
 );
+// ── Autofill response → Ad Factory node shapes ──────────────────────────────
+// Only the fields the Brand Info / Objectives forms display are kept; anything
+// else the autofill service returns is ignored. Mirrors
+// nodejs-backend/utils/adFactoryNodeMapper.js, which does the same on save.
+const autofillStr = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+const autofillStrArr = (v) =>
+  Array.isArray(v)
+    ? v.filter((x) => x != null && typeof x !== 'object').map(String)
+    : typeof v === 'string' && v
+      ? [v]
+      : [];
+
+export const mapAutofillBrandInfo = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+  const g = raw.brandGuidelines && typeof raw.brandGuidelines === 'object' ? raw.brandGuidelines : {};
+  return {
+    brandName: autofillStr(raw.brandName),
+    brandDescription: autofillStr(raw.brandDescription),
+    // Inline data: URIs (favicons) are dropped — they bloat the document and
+    // the logo picker can't use them.
+    brandLogo: autofillStrArr(raw.brandLogo).filter((u) => !u.startsWith('data:')),
+    brandVoice: autofillStrArr(raw.brandVoice),
+    category: autofillStr(raw.category),
+    brandGuidelines: {
+      toneOfVoice: autofillStr(g.toneOfVoice),
+      dos: autofillStrArr(g.dos),
+      donts: autofillStrArr(g.donts),
+      colorPalette: autofillStrArr(g.colorPalette),
+    },
+  };
+};
+
+export const mapAutofillObjectives = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    primaryObjective: autofillStr(raw.primaryObjective),
+    promotionalInfo: autofillStrArr(raw.promotionalInfo),
+    coreIdea: autofillStr(raw.coreIdea),
+    callToAction: autofillStrArr(raw.callToAction),
+    additionalGuidelines: autofillStr(raw.additionalGuidelines),
+    targetAudience: autofillStrArr(raw.targetAudience),
+  };
+};
+
 export const Analyzingsweburl = createAsyncThunk(
   'adFactory/analyzweburl',
   async (payload, { rejectWithValue, dispatch, getState }) => {
@@ -95,7 +139,11 @@ export const Analyzingsweburl = createAsyncThunk(
         },
       });
 
-      const { brandInfo, objectives } = res?.data || {};
+      // Keep only the fields the Brand Info / Objectives forms show. The
+      // autofill service adds fields over time (e.g. brandGuidelines.fontTheme);
+      // mapping here means a new field can never break the save (issue #1707).
+      const brandInfo = mapAutofillBrandInfo(res?.data?.brandInfo);
+      const objectives = mapAutofillObjectives(res?.data?.objectives);
 
       // Check if brandInfo has essential data
       const hasValidBrandInfo =
@@ -111,39 +159,48 @@ export const Analyzingsweburl = createAsyncThunk(
           objectives.coreIdea ||
           (objectives.callToAction && objectives.callToAction.length > 0));
 
-      // Dispatch actions based on data validity
+      // Save both nodes, and only mark a node complete once its save actually
+      // succeeded. Previously the tick was set before the save and its result
+      // was ignored, so a rejected brandInfo save looked like success and the
+      // form later showed the Studio dropdown's brand instead (issue #1707).
+      const saveNode = async (nodeId, nodeType, data) => {
+        const result = await dispatch(
+          updateCampaign({ campaignId: adFactoryNew?.activeCampainId, nodeType, data })
+        );
+        if (updateCampaign.fulfilled.match(result)) {
+          dispatch(setCompletedNodes(nodeId));
+          dispatch(setFormProgress({ nodeId, progress: 100 }));
+          return;
+        }
+        dispatch(setFormProgress({ nodeId, progress: 50 }));
+        const label = nodeType === 'brandInfo' ? 'brand information' : 'objectives';
+        toast.error(
+          `We read your website but couldn't save the ${label}${
+            result?.payload ? `: ${result.payload}` : ''
+          }. Please review and save it manually.`
+        );
+      };
+
+      const saves = [];
       if (hasValidBrandInfo) {
-        dispatch(setCompletedNodes('brand-info'));
-        dispatch(setFormProgress({ nodeId: 'brand-info', progress: 100 }));
-        const payload = {
-          campaignId: adFactoryNew?.activeCampainId,
-          nodeType: 'brandInfo',
-          data: res?.data?.brandInfo,
-        };
-        dispatch(updateCampaign(payload));
-      } else if (brandInfo) {
+        saves.push(saveNode('brand-info', 'brandInfo', brandInfo));
+      } else if (res?.data?.brandInfo) {
         dispatch(setFormProgress({ nodeId: 'brand-info', progress: 50 }));
       }
 
       if (hasValidObjectives) {
-        dispatch(setCompletedNodes('objectives'));
-        dispatch(setFormProgress({ nodeId: 'objectives', progress: 100 }));
-        const payload = {
-          campaignId: adFactoryNew?.activeCampainId,
-          nodeType: 'objectives',
-          data: res?.data?.objectives,
-        };
-        dispatch(updateCampaign(payload));
-      } else if (objectives) {
+        saves.push(saveNode('objectives', 'objectives', objectives));
+      } else if (res?.data?.objectives) {
         dispatch(setFormProgress({ nodeId: 'objectives', progress: 50 }));
       }
+      await Promise.all(saves);
 
       // Update node enabled status if we have any valid data
-      if (hasValidBrandInfo || hasValidObjectives || brandInfo || objectives) {
+      if (hasValidBrandInfo || hasValidObjectives || res?.data?.brandInfo || res?.data?.objectives) {
         dispatch(updateNodeEnabledStatus());
       }
 
-      return res?.data;
+      return { brandInfo, objectives };
     } catch (err) {
       if (err?.response?.status === 403) {
         window.location.href = REDIRECT_LOGIN;
@@ -207,8 +264,11 @@ export const updateCampaign = createAsyncThunk(
     } catch (err) {
       if (err?.response?.status === 400) {
         const data = err?.response?.data;
+        // The CTA fallback only makes sense for the creatives node.
         const errorMsg =
-          data?.details?.[0]?.message || data?.message || 'Please enter a valid CTA link';
+          data?.details?.[0]?.message ||
+          data?.message ||
+          (payload?.nodeType === 'creatives' ? 'Please enter a valid CTA link' : 'Failed to update campaign');
         return rejectWithValue(errorMsg);
       }
       if (err?.response?.status === 403) {

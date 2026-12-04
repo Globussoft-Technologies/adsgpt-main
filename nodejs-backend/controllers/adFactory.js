@@ -4,6 +4,7 @@ const Campaign = require("../Module/adFactory/adFactory");
 const CampaignHistory = require("../Module/adFactory/adFactoryHistory");
 const { default: axios } = require("axios");
 const { adFactoryValidators } = require("../Validations/adfactory.validator");
+const { mapNodeData } = require("../utils/adFactoryNodeMapper");
 const {
   emitCampaignCreditStatus,
   settleAdFactoryCampaign,
@@ -1068,7 +1069,8 @@ exports.updateCampaign = async (req, res) => {
   */
 
   try {
-    const { campaignId, nodeType, data } = req.body;
+    const { campaignId, nodeType } = req.body;
+    let { data } = req.body;
     const authHeader = req.headers["authorization"] || "";
     const token = authHeader.startsWith("Bearer ")
       ? authHeader.slice(7)
@@ -1104,6 +1106,17 @@ exports.updateCampaign = async (req, res) => {
         success: false,
         message: "Invalid nodeType provided",
       });
+    }
+
+    // brandInfo / objectives are mapped, not validated: they carry the Python
+    // autofill response, which gains fields over time. Unknown fields are
+    // dropped instead of failing the save (issue #1707). See the mapper.
+    const mapped = mapNodeData(nodeType, data);
+    if (mapped.handled) {
+      if (mapped.error) {
+        return res.status(400).json({ success: false, message: mapped.error });
+      }
+      data = mapped.data;
     }
 
     if (adFactoryValidators[nodeType]) {
