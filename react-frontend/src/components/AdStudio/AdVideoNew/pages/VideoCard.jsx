@@ -19,6 +19,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import CreativeGeneratingLoader from '../../AdCreatives/CreativeChat/Loader/CreativeGeneratingLoader';
 import CustomVideoPlayer from '../../AdVideo/AdVideoChats/CustomVideoPlayer';
 import {
+  copyAvatarVideo,
   downloadMediaFromUrl,
   selectAiAdsVersionAction,
 } from '@/store/actions/adVideoNew/Advideoactions';
@@ -43,6 +44,18 @@ import VideoVersionControls from './VideoVersionControls';
 
 const S3_BASE_URL = import.meta.env.VITE_S3_BASE_URL;
 const SIGNUP_URL = import.meta.env.VITE_SIGNUP_URL;
+
+// The backend sets this when a job starts; anything above it is a real report.
+const INITIAL_PROGRESS = 10;
+// How far the bar may creep ahead of the last real percentage between reports.
+const PROGRESS_CREEP_LIMIT = 3;
+
+// "9:16" / "16:9" / "1:1" -> CSS aspect-ratio value, so a card keeps its final shape
+// while the video loads instead of jumping when its size arrives.
+const toCssAspectRatio = (value) => {
+  const match = String(value || '').match(/^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$/i);
+  return match && Number(match[1]) > 0 && Number(match[2]) > 0 ? `${match[1]} / ${match[2]}` : undefined;
+};
 
 const resolveVideoUrl = (url) => {
   if (!url || typeof url !== 'string') return '';
@@ -138,57 +151,57 @@ export default function VideoCard({
   const primaryVideoUrl = item?.results?.[0]?.url || item?.cleanVideoUrl || '';
   const [activeVideoUrl, setActiveVideoUrl] = useState(primaryVideoUrl);
   const activeVideoSrc = resolveVideoUrl(activeVideoUrl || primaryVideoUrl);
+  // preload="metadata" alone does not fetch the first frame, so `loadeddata` may not
+  // fire until the user scrolls and the card stays blank. The #t fragment makes the
+  // browser load the first frame up front. It is a client-side hint: never sent to the server.
+  const playerSrc =
+    activeVideoSrc && !activeVideoSrc.startsWith('blob:') && !activeVideoSrc.startsWith('data:') && !activeVideoSrc.includes('#')
+      ? `${activeVideoSrc}#t=0.001`
+      : activeVideoSrc;
   const [showControls, setShowControls] = useState(false);
+  // Progress shown on a generating card.
+  // 1. When the generation service has reported a real percentage (item.promptPercentage
+  //    above the starting value) that value is shown exactly, creeping at most
+  //    PROGRESS_CREEP_LIMIT ahead of it between reports.
+  // 2. Until then the backend only holds the starting value, so the card shows its own
+  //    estimate. The estimate is saved per video and restored after a refresh, and it
+  //    never moves backwards.
+  const serverProgress =
+    typeof item?.promptPercentage === 'number' && item.promptPercentage > INITIAL_PROGRESS
+      ? item.promptPercentage
+      : 0;
+  const serverProgressRef = useRef(serverProgress);
+  serverProgressRef.current = serverProgress;
+  const progressKey = item?._id ? `video_progress_${item._id}` : '';
   const [smoothProgress, setSmoothProgress] = useState(() => {
     if (item?.status === 'completed') return 100;
-    if (typeof item?.promptPercentage === 'number' && item.promptPercentage > 0) {
-      return item.promptPercentage;
-    }
-    let localPct = 0;
-    if (item?._id && item?.status === 'processing') {
+    if (serverProgress > 0) return serverProgress;
+    let stored = 0;
+    if (progressKey && item?.status === 'processing') {
       try {
-        const stored = Number(localStorage.getItem(`video_progress_${item._id}`));
-        if (Number.isFinite(stored) && stored > 0 && stored < 95) {
-          localPct = stored;
-        }
+        stored = Number(localStorage.getItem(progressKey));
       } catch (err) {
         void err;
       }
     }
-    if (localPct > 0) return localPct;
-    return 10;
+    return Number.isFinite(stored) && stored > INITIAL_PROGRESS && stored < 95
+      ? stored
+      : INITIAL_PROGRESS;
   });
 
   useEffect(() => {
     if (item?.status === 'completed') {
       setSmoothProgress(100);
-      if (item?._id) {
-        try {
-          localStorage.removeItem(`video_progress_${item._id}`);
-        } catch (err) {
-          void err;
-        }
-      }
       return;
     }
-
-    if (typeof item?.promptPercentage === 'number' && item.promptPercentage > 0) {
-      setSmoothProgress(item.promptPercentage);
-      if (item?._id && item?.status === 'processing') {
-        try {
-          localStorage.setItem(`video_progress_${item._id}`, String(item.promptPercentage));
-        } catch (err) {
-          void err;
-        }
-      }
-    }
-  }, [item?.promptPercentage, item?._id, item?.status]);
+    if (serverProgress > 0) setSmoothProgress(serverProgress);
+  }, [serverProgress, item?._id, item?.status]);
 
   useEffect(() => {
     if (item?.status !== 'processing') {
-      if (item?._id) {
+      if (progressKey) {
         try {
-          localStorage.removeItem(`video_progress_${item._id}`);
+          localStorage.removeItem(progressKey);
         } catch (err) {
           void err;
         }
@@ -198,12 +211,18 @@ export default function VideoCard({
 
     const interval = setInterval(() => {
       setSmoothProgress((prev) => {
-        if (prev >= 95) return prev;
-        const increment = prev < 30 ? 2 : prev < 60 ? 1.5 : prev < 85 ? 0.8 : 0.3;
-        const next = Math.min(95, Math.round((prev + increment) * 10) / 10);
-        if (item?._id) {
+        const real = serverProgressRef.current;
+        let next = prev;
+        if (real > 0) {
+          const ceiling = Math.min(95, real + PROGRESS_CREEP_LIMIT);
+          if (prev < ceiling) next = Math.min(ceiling, Math.round((prev + 0.3) * 10) / 10);
+        } else if (prev < 95) {
+          const increment = prev < 30 ? 2 : prev < 60 ? 1.5 : prev < 85 ? 0.8 : 0.3;
+          next = Math.min(95, Math.round((prev + increment) * 10) / 10);
+        }
+        if (next !== prev && progressKey) {
           try {
-            localStorage.setItem(`video_progress_${item._id}`, String(next));
+            localStorage.setItem(progressKey, String(next));
           } catch (err) {
             void err;
           }
@@ -213,7 +232,7 @@ export default function VideoCard({
     }, 1200);
 
     return () => clearInterval(interval);
-  }, [item?.status, item?._id]);
+  }, [item?.status, progressKey]);
 
   useEffect(() => {
     const url = item?.results?.[0]?.url || item?.cleanVideoUrl || '';
@@ -692,7 +711,9 @@ export default function VideoCard({
     </div>
   );
 
-  const handleRecreate = (e) => {
+  const isCopyingAvatarRef = useRef(false);
+
+  const handleRecreate = async (e) => {
     e.stopPropagation();
 
     const rawType = item?.inputs?.type || item?.type || '';
@@ -763,10 +784,29 @@ export default function VideoCard({
       type: type,
     };
 
+    // AI Avatar: open the script step on a hidden copy of this video (its image and
+    // script already filled in) so editing/generating never overwrites the original.
+    // Records without a saved image/script (409) fall back to the config form.
+    let avatarStep = 'config';
+    if (type === 'avatar') {
+      if (isCopyingAvatarRef.current) return;
+      isCopyingAvatarRef.current = true;
+      try {
+        recreatePayload.copyId = await dispatch(copyAvatarVideo(item._id));
+        avatarStep = 'script';
+      } catch (err) {
+        if (err?.response?.status !== 409) {
+          isCopyingAvatarRef.current = false;
+          return;
+        }
+      }
+      isCopyingAvatarRef.current = false;
+    }
+
     dispatch(setRecreateInputs(recreatePayload));
     dispatch(setActivePage(targetPage));
     if (type === 'avatar') {
-      dispatch(setAvatarStep('config'));
+      dispatch(setAvatarStep(avatarStep));
     }
     navigate(`/adstudio?page=${targetPage}`);
     setTimeout(() => emitter.emit('recreate-video', recreatePayload), 100);
@@ -1030,12 +1070,17 @@ export default function VideoCard({
         <div
           ref={containerRef}
           className={`relative w-full bg-black ${canEditAiAdsVoice ? 'shrink-0' : 'h-full'}`}
+          style={!videoLoaded ? { aspectRatio: toCssAspectRatio(item?.inputs?.aspectRatio) } : undefined}
         >
-          {!videoLoaded && <div className="absolute inset-0 z-10 animate-pulse bg-gray-200 dark:bg-[#1a1a1a]" />}
+          <div
+            className={`pointer-events-none absolute inset-0 z-10 bg-gray-200 transition-opacity duration-300 dark:bg-[#1a1a1a] ${
+              videoLoaded ? 'opacity-0' : 'animate-pulse opacity-100'
+            }`}
+          />
           <video
             key={activeVideoSrc}
             ref={videoRef}
-            src={activeVideoSrc || undefined}
+            src={playerSrc || undefined}
             className={`w-full cursor-pointer transition-opacity duration-300 ${
               isThisFullscreen
                 ? 'h-full object-contain'

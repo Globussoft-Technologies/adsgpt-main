@@ -60,6 +60,13 @@ router.post(
   requireBasePlan,
   videoController.generateAvatarVideo
 );
+// Recreate (AI Avatar) — clone a finished avatar video's inputs, image and script
+// into a hidden status="copy" draft so editing/generating never touches the original.
+router.post(
+  "/avatar-copy/:id",
+  authenticateJWT,
+  videoController.copyAvatarVideo
+);
 router.patch(
   "/update-avatar-script",
   verifySecretKey,

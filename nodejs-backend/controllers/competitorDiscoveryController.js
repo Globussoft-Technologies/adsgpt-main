@@ -281,6 +281,7 @@ async function fetchAdsFromPas(keywords, competitors = [], authHeader = null, op
       advertiserName: ad.advertiser_name || ad.advertiserName || null,
       advertiserDomain: ad.advertiser_domain || ad.advertiserDomain || null,
       thumbnailUrl: ad.thumbnail_url || ad.thumbnailUrl || ad.creativeUrl || null,
+      imageSource: ad.imageSource || null,
       mediaCandidates: Array.isArray(ad.media_candidates)
         ? ad.media_candidates
         : Array.isArray(ad.mediaCandidates)

@@ -44,25 +44,21 @@ const PREFETCH_MARGIN = '800px 0px';
 // Stop auto-loading after this many consecutive pages without a usable ad.
 const MAX_EMPTY_PAGES = 5;
 
-// Same advertiser + headline + description = the same ad as far as the user can tell.
-const adSignature = (ad) => {
-  const title = String(ad.adTitle || '').trim().toLowerCase();
-  const description = String(ad.adDescription || '').trim().toLowerCase();
-  if (!title && !description) return '';
-  return [ad.platform, String(ad.advertiserName || '').trim().toLowerCase(), title, description].join('|');
-};
+// Same source picture = the same creative, whatever the headline.
+const imageSignature = (ad) => (ad.imageSource ? `${ad.platform}|img|${ad.imageSource}` : '');
+const adSignatures = (ad) => [imageSignature(ad)].filter(Boolean);
 
 // Append a page without repeating ads already on screen (Ad Library only).
 const appendUniqueAds = (current, incoming) => {
   const seenIds = new Set(current.map((ad) => `${ad.platform}:${ad.adId}`));
-  const seenSignatures = new Set(current.map(adSignature).filter(Boolean));
+  const seenSignatures = new Set(current.flatMap(adSignatures));
   const fresh = [];
   for (const ad of incoming) {
     const id = `${ad.platform}:${ad.adId}`;
-    const signature = adSignature(ad);
-    if (seenIds.has(id) || (signature && seenSignatures.has(signature))) continue;
+    const signatures = adSignatures(ad);
+    if (seenIds.has(id) || signatures.some((signature) => seenSignatures.has(signature))) continue;
     seenIds.add(id);
-    if (signature) seenSignatures.add(signature);
+    signatures.forEach((signature) => seenSignatures.add(signature));
     fresh.push(ad);
   }
   return [...current, ...fresh];

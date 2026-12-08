@@ -785,6 +785,7 @@ const AvatarConfigForm = ({
   onBack,
   onGenerate,
   recreateData,
+  recreateFromScript = false,
 }) => {
   const isCustomAvatar = customAvatarImages.length > 0;
   const { modelCredits } = useSelector((state) => state.prompt);
@@ -1165,8 +1166,8 @@ const AvatarConfigForm = ({
 
   return (
     <div className="relative flex h-fit w-full flex-col">
-      {!recreateData && (
-        <div className="mb-1 flex shrink-0 items-center">
+      {(!recreateData || recreateFromScript) && (
+        <div className="mb-1 flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={onBack}
@@ -1176,6 +1177,12 @@ const AvatarConfigForm = ({
           >
             <ChevronLeft className="h-6 w-6 2xl:h-7 2xl:w-7" />
           </button>
+          {recreateFromScript && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              Generating from here creates a new avatar image and script, replacing the
+              script you were editing.
+            </p>
+          )}
         </div>
       )}
 
@@ -1625,7 +1632,9 @@ const AvatarScriptResult = ({ avatar, onBack, generatedId, handleGenerate }) => 
     if (generatedData?._id === generatedId || currentDataId === generatedId) {
       const newScript = generatedData?.generatedScript || generatedData?.text;
       if (newScript && typeof newScript !== 'string') {
-        setScript(newScript);
+        // A saved record keeps the segments as a plain array; the editor below
+        // reads/edits them as { script: [...] }, so wrap it or the table stays empty.
+        setScript(Array.isArray(newScript) ? { script: newScript } : newScript);
       }
     }
   }, [generatedData, generatedId, currentDataId]);
@@ -1710,7 +1719,7 @@ const AvatarScriptResult = ({ avatar, onBack, generatedId, handleGenerate }) => 
   }, [scriptSegments]);
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-3xl border border-black/10 bg-white sm:grid-cols-2 dark:border-[#3a3a3a] dark:bg-[#1c1c1c]">
+    <div className="grid max-h-[740px] min-h-0 flex-1 grid-cols-1 overflow-hidden sm:grid-rows-[minmax(0,1fr)] rounded-[24px] border border-black/10 bg-white sm:grid-cols-2 dark:border-[#3a3a3a] dark:bg-[#1c1c1c]">
       {/* Preview */}
       <div className="relative h-full min-h-[350px] w-full bg-gray-100 dark:bg-[#1c1c1c]">
         <button
@@ -2149,6 +2158,10 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
     () => new URLSearchParams(window.location.search).get('id') || null
   );
   const [localRecreateData, setLocalRecreateData] = useState(null);
+  // Id of the hidden copy a My Space "Recreate" opened. While set, the script step
+  // goes Back to the (prefilled) config form instead of discarding. Cleared once a
+  // fresh image + script is generated from that form.
+  const [recreateCopyId, setRecreateCopyId] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [showDiscardDialog, setShowDiscardDialog] = useState(false);
   const [avatarSource, setAvatarSource] = useState(null); // 'face-capture' or 'upload-images'
@@ -2159,6 +2172,16 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
       dispatch(setAvatarStep(step));
     },
     [dispatch]
+  );
+
+  // The avatars in redux can be a filtered/paged subset of the library, so a saved
+  // avatar id may be missing from it. Fall back to the full list before giving up.
+  const resolveRecreateAvatar = useCallback(
+    async (avatarId) => {
+      const inList = (list) => list?.find((a) => (a._id || a.id) === avatarId);
+      return inList(avatars) || inList(await dispatch(getAllAvatars())) || null;
+    },
+    [avatars, dispatch]
   );
 
   useEffect(() => {
@@ -2175,32 +2198,28 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
         setSelectedAvatar(null);
       } else if (inputs.avatarId) {
         // If it's a library avatar, we need the full object for the image path
-        const findAndSetAvatar = (list) => {
-          const found = list?.find((a) => (a._id || a.id) === inputs.avatarId);
-          if (found) {
-            setSelectedAvatar(found);
-          } else {
-            // Fallback if not found in list, at least show something if possible
-            setSelectedAvatar({ _id: inputs.avatarId, s3_image_path: inputs.avatarId });
-          }
-        };
-
-        if (!avatars || avatars.length === 0) {
-          dispatch(getAllAvatars()).then((res) => {
-            findAndSetAvatar(res);
-          });
-        } else {
-          findAndSetAvatar(avatars);
-        }
+        resolveRecreateAvatar(inputs.avatarId).then((found) => {
+          // Fallback if not found anywhere, at least show something if possible
+          setSelectedAvatar(
+            found || { _id: inputs.avatarId, s3_image_path: inputs.avatarId }
+          );
+        });
         setCustomAvatarImages([]);
       }
 
       setLocalRecreateData(inputs);
-      setAvatarStepLocal('config');
+      if (inputs.copyId) {
+        // Recreate from My Space: open the script step on the hidden copy of the video.
+        setRecreateCopyId(inputs.copyId);
+        setGeneratedId(inputs.copyId);
+        setAvatarStepLocal('script');
+      } else {
+        setAvatarStepLocal('config');
+      }
       // Clear recreateInputs from Redux after consuming to avoid repeated jumps on navigation
       dispatch(setRecreateInputs(null));
     }
-  }, [recreateInputs, avatars, dispatch, setAvatarStepLocal]);
+  }, [recreateInputs, resolveRecreateAvatar, dispatch, setAvatarStepLocal]);
 
   useEffect(() => {
     const idFromUrl = searchParams.get('id');
@@ -2253,6 +2272,33 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
     return data?.generatedImage === 'failed' || data?.generatedScript === 'failed';
   }, [imageAndScript]);
 
+  // The loaded record is the source of truth for a Recreate copy. Local state can
+  // be lost (refresh, remount), so Back reads the original settings from the record
+  // itself instead of relying on state that was only set when Recreate was clicked.
+  const copyRecord = useMemo(() => {
+    const data = imageAndScript?.data || imageAndScript;
+    return data?.status === 'copy' && data?.inputs?.type === 'avatar' ? data : null;
+  }, [imageAndScript]);
+  const activeCopyId = recreateCopyId || copyRecord?._id || null;
+  const configRecreateData = localRecreateData || copyRecord?.inputs || null;
+
+  // If the Recreate state was lost, the form still needs the original avatar:
+  // restore it from the copy record's saved avatar id.
+  const copyAvatarId = copyRecord?.inputs?.avatarId || null;
+  const hasUsableAvatar =
+    customAvatarImages.length > 0 ||
+    (selectedAvatar?.s3_image_path && selectedAvatar.s3_image_path !== copyAvatarId);
+  useEffect(() => {
+    if (!copyAvatarId || hasUsableAvatar) return;
+    let cancelled = false;
+    resolveRecreateAvatar(copyAvatarId).then((found) => {
+      if (!cancelled && found) setSelectedAvatar(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [copyAvatarId, hasUsableAvatar, resolveRecreateAvatar]);
+
   useEffect(() => {
     const handleRequestDiscard = () => {
       if (currentAvatarStep === 'script') {
@@ -2274,6 +2320,7 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
     setSelectedAvatar(null);
     setCustomAvatarImages([]);
     setLocalRecreateData(null);
+    setRecreateCopyId(null);
     setAvatarSource(null);
     setSearchParams({}, { replace: true });
     setShowDiscardDialog(false);
@@ -2377,7 +2424,8 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
           avatars={avatars}
           onAvatarChange={setSelectedAvatar}
           customAvatarImages={customAvatarImages}
-          recreateData={localRecreateData}
+          recreateData={configRecreateData}
+          recreateFromScript={!!activeCopyId}
           onBack={() => {
             if (customAvatarImages.length > 0) {
               setCustomAvatarImages([]);
@@ -2387,6 +2435,7 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
             }
           }}
           onGenerate={(id) => {
+            setRecreateCopyId(null);
             setGeneratedId(id);
             setAvatarStepLocal('script');
           }}
@@ -2397,7 +2446,10 @@ const AvatarAdsPage = ({ handleGenerate, onClose }) => {
         <AvatarScriptResult
           avatar={selectedAvatar}
           onBack={() => {
-            if (hasAnyError) {
+            if (activeCopyId && generatedId === activeCopyId) {
+              // Nothing new was generated: go back to edit the other settings.
+              setAvatarStepLocal('config');
+            } else if (hasAnyError) {
               handleConfirmDiscard();
             } else {
               setShowDiscardDialog(true);

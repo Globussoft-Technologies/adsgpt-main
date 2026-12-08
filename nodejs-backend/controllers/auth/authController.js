@@ -1383,7 +1383,58 @@ const getUserDetails = async (req, res) => {
   }
 };
 
+async function authenticateUsername(login) {
+  const params = new URLSearchParams({ _key: apiKey, login });
+  const endpoint = 'by-login';
+  const responseFromAmember = await fetch(`${baseUrl}/check-access/${endpoint}?${params}`, {
+    redirect: 'error', signal: AbortSignal.timeout(15000),
+  });
+  if (!responseFromAmember.ok) return { ok: false };
+  const data = await responseFromAmember.json();
+  if (!data?.ok || !isPlanActive(data) || data.login !== login || data.requires2FA || data.requires_2fa || data.mfa_required) {
+    return { ok: false };
+  }
+  await assertNotPendingDeletion({ amemberUserId: data.user_id });
+  const userData = await enrichUserDataWithProducts(data);
+  await syncUserProfile(userData);
+
+  const tokenPayload = {
+    status: userData.ok,
+    user_id: userData.user_id,
+    login: userData.login,
+    user_name: `${userData.name_f ?? ""} ${userData.name_l ?? ""}`.trim(),
+    user_email: userData.email,
+    name_f: userData.name_f ?? "",
+    name_l: userData.name_l ?? "",
+    userSubscriptionType: Object.fromEntries(
+      Object.entries(userData.subscriptions || {}).filter(
+        ([key]) => String(key) !== String(topUpPlanID),
+      ),
+    ),
+    created_from: "GPT",
+  };
+
+  const firstPlanId = Object.keys(userData.subscriptions || {})[0];
+  if (String(firstPlanId) === String(customPlanID)) {
+    tokenPayload.customPlan = await getCustomPlanDetails(userData.user_id);
+    tokenPayload.applyCustomPlan = true;
+  } else if (String(firstPlanId) === String(TRIAL_PLAN_ID)) {
+    tokenPayload.TrailPlanDetails = await getTrialPlanDetails(userData.user_id);
+    tokenPayload.TrailPlan = true;
+  } else if (String(firstPlanId) === String(topUpPlanID)) {
+    tokenPayload.topUpPlan = await getTopUpPlanDetails(userData.user_id);
+    tokenPayload.applyTopUpPlan = true;
+  }
+
+  return {
+    ok: true,
+    token: generateToken(tokenPayload, secretKey, tokenExpiryTime),
+    user: tokenPayload,
+  };
+}
+
 module.exports = {
+  authenticateUsername,
   getUserDetails,
   getFromAmemberUserDetails,
   fetchUserDataByName,

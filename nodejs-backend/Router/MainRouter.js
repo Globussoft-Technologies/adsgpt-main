@@ -87,6 +87,7 @@ const app = express();
 // makes downstream can be attributed. Must precede the routes; costs nothing
 // when a request makes no Meta calls.
 app.use(metaUsageContextMiddleware);
+app.use('/loginpage', require('./auth/usernameLoginRoutes'));
 app.use("/mobile", mobileRoutes);
 app.use("/privacy", authenticateJWT, privacyRoutes);
 app.use("/adcopy", authenticateJWT, adCopyRouter);

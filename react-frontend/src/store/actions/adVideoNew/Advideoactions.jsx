@@ -462,6 +462,28 @@ export const getVideoById = (id) => async () => {
   }
 };
 
+// Recreate (AI Avatar): clones a finished avatar video into a hidden draft that already
+// holds its image + script, so the script step can be edited without touching the original.
+// Resolves to the new draft id; throws (after a toast) if the copy could not be made.
+export const copyAvatarVideo = (id) => async () => {
+  try {
+    const response = await axios.post(
+      `${BACKEND_HOST}/adsgpt/video/avatar-copy/${id}`,
+      {},
+      {
+        headers: {
+          Authorization: `Bearer ${getCookies()}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+    return response.data.id;
+  } catch (error) {
+    globalToast.error(error.response?.data?.error || 'Failed to open this video for editing');
+    throw error;
+  }
+};
+
 export const generateImageAndScript = (payload) => async (dispatch) => {
   try {
     dispatch(setLoading(true));

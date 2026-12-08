@@ -1832,6 +1832,81 @@ exports.generateAvatarVideo = async (req, res) => {
   }
 };
 
+// Recreate for AI Avatar: clone an existing avatar record (inputs + generated image
+// + script) into a new doc with status="copy". "copy" is hidden from My Space
+// (getAllVideos excludes it), and generateAvatarVideo flips it to "processing" when
+// the user presses Generate, so the original video is never overwritten.
+// No credits are charged here; they are frozen later by generateAvatarVideo.
+exports.copyAvatarVideo = async (req, res) => {
+  try {
+    /* #swagger.tags = ['Video Generation']
+       #swagger.summary = 'Copy an AI Avatar video for Recreate'
+       #swagger.parameters['id'] = { in: 'path', required: true, schema: { type: 'string' }, description: 'ID of the avatar video record to copy' } */
+    const { id } = req.params;
+    const userId = req.user.user_id;
+
+    // A malformed id throws a CastError here; the catch below returns 500 like
+    // getVideoById does for the same input.
+    const original = await VideoGeneration.findOne({
+      _id: id,
+      userId,
+      "inputs.type": "avatar",
+    }).lean();
+
+    if (!original) {
+      return res.status(404).json({
+        success: false,
+        error: "Avatar video not found",
+      });
+    }
+
+    const hasImage =
+      typeof original.generatedImage === "string" &&
+      original.generatedImage &&
+      original.generatedImage !== "failed";
+    const hasScript = original.generatedScript && original.generatedScript !== "failed";
+    if (!hasImage || !hasScript) {
+      return res.status(409).json({
+        success: false,
+        error: "This video has no saved avatar image and script to reuse",
+      });
+    }
+
+    // Strip Mongo internals and everything produced by the original render.
+    const {
+      _id,
+      createdAt,
+      updatedAt,
+      __v,
+      results,
+      videoSegments,
+      promptPercentage,
+      status,
+      stage,
+      ...rest
+    } = original;
+
+    const copy = await VideoGeneration.create({
+      ...rest,
+      userId,
+      status: "copy",
+      results: [],
+      videoSegments: [],
+      promptPercentage: 10,
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Avatar video copied. Use the new id with generate-avatar-video.",
+      id: copy._id.toString(),
+      data: copy,
+    });
+  } catch (err) {
+    console.error("Error in copyAvatarVideo:", err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+};
+
 exports.downloadMediaZip = async (req, res) => {
   try {
     /* #swagger.tags = ['Video Generation']

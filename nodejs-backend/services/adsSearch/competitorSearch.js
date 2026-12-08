@@ -38,6 +38,8 @@ const PLATFORM_CONFIGS = {
     validImageFields: ['new_nas_image_url'],
     additionalImageFields: ['Thumbnail', 'othermedia'],
     usePowerAdspyMediaFilter: true,
+    // Facebook serves one picture from many hosts; its file name identifies it.
+    imageSourceMatch: 'filename',
     popularity: 'facebook_ad.popularity.current',
     categoryName: 'facebook.category',
     subCategoryName: 'facebook.subCategory',
@@ -74,8 +76,9 @@ const PLATFORM_CONFIGS = {
     imageUrl: 'thumbnail',
     fallbackImage: 'image_url_original',
     videoUrl: 'image_url_original',
-    imageExistsFields: ['thumbnail', 'instagram_ad_variants.image_url_original'],
-    validImageFields: ['thumbnail'],
+    // Instagram image ads keep their picture in new_nas_image_url; `thumbnail` is only set for videos.
+    imageExistsFields: ['thumbnail', 'new_nas_image_url', 'instagram_ad_variants.image_url_original'],
+    validImageFields: ['thumbnail', 'new_nas_image_url'],
     popularity: 'instagram_ad.popularity.current',
     categoryName: 'instagram.category',
     subCategoryName: 'instagram.subCategory',
@@ -483,6 +486,11 @@ function flattenAd(ad, platform, config, docId = null) {
     
     const thumbnailUrl = transformMediaUrl(mediaUrl);
     const skippedSourceFields = new Set(config.skipSourceFields || []);
+    // Original image address the creative was built from (used to spot repeats).
+    const imageSource = ['image_url_original', config.fallbackImage]
+      .filter((field) => field && !skippedSourceFields.has(field))
+      .map((field) => normalizeImageSource(getNested(ad, field), config.imageSourceMatch))
+      .find(Boolean) || '';
     const imageCandidateFields = [
       config.imageUrl,
       config.fallbackImage,
@@ -579,6 +587,7 @@ function flattenAd(ad, platform, config, docId = null) {
       postOwner: getNested(ad, config.postOwner),
       postOwnerImage: transformMediaUrl(getNested(ad, config.postOwnerImage)),
       thumbnailUrl: thumbnailUrl,
+      imageSource: imageSource,
       mediaCandidates: mediaCandidates,
       mediaUrl: mediaUrl,
       creativeUrl: creativeUrl,
@@ -711,13 +720,23 @@ function buildContentDiscoveryClauses(
   return clauses;
 }
 
-// Identity of an ad as the user sees it: advertiser + headline + description.
-// Returns '' when there is nothing to compare, so such ads are never merged.
-function buildAdSignature(ad) {
-  const parts = [ad.postOwner, ad.adTitle, ad.adDescription]
-    .map((value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' '));
-  if (!parts[1] && !parts[2]) return '';
-  return [ad.platform, ...parts].join('|');
+// Same picture, whatever the headline: ads built from one source image share it.
+// Matching on headline was tried and hides different pictures, so it is not used.
+function buildImageSignature(ad) {
+  return ad.imageSource ? `${ad.platform}|img|${ad.imageSource}` : '';
+}
+
+// Source image address without tracking/size query, or '' when unusable
+// (missing, inline base64 data, or too long to be a plain address).
+// Some CDNs (Facebook) serve one picture from many hosts and folders, but the
+// file name is unique to the picture; `matchOn: 'filename'` compares only that.
+function normalizeImageSource(value, matchOn = 'url') {
+  const raw = String(Array.isArray(value) ? value[0] : value || '').trim();
+  if (!/^https?:\/\//i.test(raw) || raw.length > 500) return '';
+  const clean = raw.split(/[?#]/)[0].toLowerCase();
+  if (matchOn !== 'filename') return clean;
+  const name = clean.split('/').pop();
+  return name.length >= 20 ? name : '';
 }
 
 function resolvePlatformsToSearch(platform) {
@@ -1172,12 +1191,6 @@ async function searchSinglePlatform(keywords = [], competitors = [], config, pla
         if (filters.imageOnly) {
           // Safety net for records whose type is missing or oddly cased.
           if (String(flatAd.adType || '').toUpperCase() === 'VIDEO') continue;
-          // The same creative is often stored as several records; show it once.
-          const signature = buildAdSignature(flatAd);
-          if (signature) {
-            if (seenSignatures.has(signature)) continue;
-            seenSignatures.add(signature);
-          }
         }
         flatAd.esScore = hit._score;
 
@@ -1210,6 +1223,16 @@ async function searchSinglePlatform(keywords = [], competitors = [], config, pla
         flatAd.matchedCompetitors = competitorNames.filter(comp =>
           sourceText.includes(comp.toLowerCase())
         );
+
+        if (filters.imageOnly) {
+          // The same creative is often stored as several records; show it once.
+          const signature = buildImageSignature(flatAd);
+          if (signature) {
+            if (seenSignatures.has(signature)) continue;
+            seenSignatures.add(signature);
+          }
+        }
+
         results.push(flatAd);
       }
     }
@@ -1227,5 +1250,6 @@ exports.__test = {
   resolvePlatformsToSearch,
   buildSortClauses,
   flattenAd,
-  buildAdSignature,
+  buildImageSignature,
+  normalizeImageSource,
 };

@@ -1,4 +1,5 @@
 import Logout from '@/backLogs/Logout';
+import UsernameLoginPage from '@/pages/UsernameLoginPage';
 import QuerySaverRedirector from '@/backLogs/QuerySaverRedirector';
 // import AdFactoryWorkflowDarkReal2 from '@/components/AdFactory2/AdFactoryWorkflow';
 import AdFactoryWorkflowDarkReal from '@/components/AdFactory/AdFactoryWorkflow';
@@ -38,6 +39,7 @@ const workspaceFeature = (feature, element) => (
 );
 
 const router = createBrowserRouter([
+  { path: '/loginpage/:encodedUsername', element: <UsernameLoginPage /> },
   {
     path: '/',
     element: (

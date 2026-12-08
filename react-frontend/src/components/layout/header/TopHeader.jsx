@@ -1087,7 +1087,13 @@ export default function TopHeader() {
                   const brand = Array.isArray(myBrands)
                     ? myBrands.find((candidate) => candidate.id === brandId)
                     : null;
-                  if (brand) dispatch(setSelectedCompetitorBrand(brand));
+                  if (!brand) return;
+                  dispatch(setSelectedCompetitorBrand(brand));
+                  // An active search overrides the brand feed, so picking a
+                  // brand must clear it or nothing would refresh.
+                  if (adLibraryFilters?.searchQuery?.trim()) {
+                    dispatch(setAdLibraryFilters({ searchQuery: '' }));
+                  }
                 }}
                 onManageBrands={() => {
                   dispatch(setActiveBrandIQTab('myBrands'));

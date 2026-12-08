@@ -646,7 +646,7 @@ const ConfigStep = ({ customAvatarImages = [], onBack, onGenerate, recreateData 
       </div>
 
       {/* Right: form */}
-      <div className="custom-scrollbar flex h-full min-h-0 flex-col gap-3 overflow-y-auto py-5 pr-3 pl-4 2xl:gap-4 2xl:px-5 2xl:py-6 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      <div className="scrollbar-thin flex h-full min-h-0 scroll-smooth flex-col gap-3 overflow-y-auto overscroll-contain py-5 pr-3 pl-4 2xl:gap-4 2xl:px-5 2xl:py-6">
         {/* Product image */}
         <div className="flex flex-col gap-2">
           <label className="text-sm font-medium text-gray-900 2xl:text-base dark:text-white">
@@ -1123,7 +1123,7 @@ const ConfigStep = ({ customAvatarImages = [], onBack, onGenerate, recreateData 
         </div>
 
         {/* Generate */}
-        <div className="mt-auto mb-3 flex items-center justify-end gap-2">
+        <div className="sticky bottom-0 z-10 mt-auto -mb-5 flex items-center justify-end gap-2 bg-white py-3 2xl:-mb-6 dark:bg-[#1c1c1c]">
           {videoModel && selectedVideoDuration && (
             !hasCreditConfig ? (
               <span className="rounded-full border border-amber-500/70 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-700 dark:text-amber-200">

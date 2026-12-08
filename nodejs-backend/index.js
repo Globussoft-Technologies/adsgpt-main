@@ -225,6 +225,18 @@ async function createServer() {
 
   // * 7. AdsGPT routes
   App.use("/adsgpt", mainRoute);
+  App.get('/loginpage/:encodedUsername', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    try {
+      const frontend = new URL(process.env.FRONTEND_URL);
+      if (frontend.protocol !== 'https:' || frontend.username || frontend.password) throw new Error();
+      const target = new URL(`/loginpage/${encodeURIComponent(req.params.encodedUsername)}`, frontend.origin);
+      return res.redirect(302, target.href);
+    } catch {
+      return res.status(503).send('Frontend URL unavailable');
+    }
+  });
 
   // * 7a. OAuth 2.1 provider (see docs/OAUTH_PROVIDER_PLAN.md).
   // Well-known discovery docs live at the app root by spec; the OAuth
